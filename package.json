@@ -37,7 +37,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p .",
-    "prepublishOnly": "tsc -p ."
+    "prepack": "tsc -p ."
   },
   "devDependencies": {
     "typescript": "^6.0.2"
