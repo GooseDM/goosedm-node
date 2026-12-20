@@ -2,17 +2,44 @@
   "name": "goosedm",
   "version": "1.0.0",
   "description": "The official GooseDM SDK: run Instagram comment-to-DM automations from JavaScript and TypeScript.",
-  "keywords": ["goosedm", "instagram", "comment to dm", "auto dm", "instagram dm", "automation", "api", "sdk"],
+  "keywords": [
+    "goosedm",
+    "instagram",
+    "comment to dm",
+    "auto dm",
+    "instagram dm",
+    "automation",
+    "api",
+    "sdk"
+  ],
   "homepage": "https://goosedm.com/developers",
-  "repository": { "type": "git", "url": "git+https://github.com/GooseDM/goosedm-node.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GooseDM/goosedm-node.git"
+  },
   "license": "MIT",
   "author": "GooseDM (Sneakspot Ltd)",
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "files": ["dist"],
-  "engines": { "node": ">=18" },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "sideEffects": false,
-  "scripts": { "build": "tsc -p .", "prepublishOnly": "tsc -p ." }
+  "scripts": {
+    "build": "tsc -p .",
+    "prepublishOnly": "tsc -p ."
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
 }
