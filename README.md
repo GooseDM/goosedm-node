@@ -55,15 +55,20 @@ Change that with `maxRetries`, and the 30 second limit per request with `timeout
 | Method | What it does |
 | --- | --- |
 | `getUsage()` | Your plan and how many DMs went out this month |
-| `listAccounts()` / `getAccount(id)` | Connected Instagram accounts |
-| `setTestMode(id, { test_mode })` | Record who would be messaged without sending anything |
-| `listTestRuns(id)` | Who test mode would have messaged |
+| `listAccounts()` / `getAccount(id)` | Connected Instagram accounts and Facebook Pages |
+| `setTestMode(id, { test_mode })` / `listTestRuns(id)` | Record who would be messaged without sending anything |
 | `disconnectAccount(id)` | Disconnect an account and delete its data |
-| `listAutomations(id)` / `createAutomation(id, body)` | An account's automations |
-| `getAutomation(id)` / `updateAutomation(id, changes)` / `deleteAutomation(id)` | One automation |
-| `listRecentPosts(id)` | The 25 newest posts, to pick a `media_id` |
-| `getPostStats(id)` / `getDailyStats(id)` | Comments, DMs, taps and link clicks |
-| `listActivity(id, { only: "problems" })` / `retryDm(runId)` | What happened to each comment, and retrying failed DMs |
+| `listAutomations(id)` / `createAutomation(id, body)` | An account's automations: comments, Lives, DM keywords, story replies, shares, welcome messages |
+| `getAutomation(id)` / `updateAutomation(id, changes)` / `duplicateAutomation(id)` / `deleteAutomation(id)` | One automation |
+| `previewRewind(id)` / `rewindAutomation(id)` | Message people who commented before the automation existed |
+| `getStarterQuestions(id)` / `setStarterQuestions(id, body)` | The questions shown when someone opens a chat |
+| `listRecentPosts(id)` | Recent posts, to pick a `media_id` |
+| `getAnalytics(id)` / `getAllAnalytics()` / `getPostStats(id)` / `getDailyStats(id)` | Comments, DMs, taps, link clicks, best times and Instagram's own numbers |
+| `refreshInstagramInsights(id)` | Fetch Instagram's numbers again now |
+| `listActivity(id, { only: "problems" })` / `retryDm(runId)` / `getQueue(id)` | What happened to each comment, retrying failed DMs, and what's waiting to send |
+| `listConversations(id)` / `getConversation(id)` / `tagConversation(id, body)` / `replyToConversation(id, body)` | The Inbox |
+| `listEmails(id)` / `deleteEmail(id)` | Emails people sent when an automation asked |
+| `getReferral()` / `newReferralCode()` | Your referral link and its numbers |
 | `request(method, path, body?)` | Any route, for anything not listed |
 
 The methods are made from the same list as the API docs and GooseDM's MCP server, so they always match the API.
