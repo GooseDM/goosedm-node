@@ -12,7 +12,9 @@
 
 export interface Stats { comments: number; dms_sent: number; taps: number; link_clicks: number }
 export interface Plan { name: string; accounts: number; dms_per_month: number | null; followups: boolean; post_stats: boolean; branding: boolean }
-export interface Usage { plan: Plan; dms_this_month: number }
+export interface Usage { plan: Plan; dms_this_month: number; /** The email you sign in with, or null if you only sign in with Facebook. */ email: string | null; email_alerts: boolean }
+export interface EmailAlertsInput { email_alerts: boolean }
+export interface EmailAlerts { email_alerts: boolean }
 export interface Account { id: string; platform: "instagram" | "facebook"; username: string; status: "active" | "reconnect"; test_mode: boolean; created_at: string }
 export type Trigger = "comment" | "live" | "dm_keyword" | "story_reply" | "share" | "starter" | "welcome";
 export interface AutomationInput {
@@ -23,14 +25,16 @@ export interface AutomationInput {
   greeting?: string; opening_variants?: string[]; link_variants?: string[]; typing?: boolean; ask_email?: boolean; email_text?: string;
 }
 export type AutomationChanges = Partial<AutomationInput>;
-export interface Automation extends Required<AutomationInput> { id: string; account_id: string; created_at: string; stats?: Stats }
-export interface Media { id: string; caption: string; permalink: string; posted_at: string }
-export interface Post { media_id: string; caption: string; permalink: string; stats: Stats }
+export interface Automation extends Required<AutomationInput> { id: string; account_id: string; created_at: string; stats?: Stats; /** On lists: what started it each of the last 14 days, oldest first. */ days?: number[] }
+export interface Media { id: string; caption: string; permalink: string | null; posted_at: string; /** The picture, straight from Instagram or Facebook; it stops working after a few days. */ image: string | null; kind: "post" | "reel" }
+export interface Setup { automations: number; tested: boolean; starters: number; dm_sent: boolean; first_dm_at: string | null }
+export interface Post { media_id: string; caption: string; permalink: string | null; stats: Stats }
 export interface Day { date: string; stats: Stats }
 export interface TestRun { id: string; username: string; media_id: string; caption: string; automation: string; created_at: string }
 export interface Activity {
   id: string; trigger: Trigger; username: string; media_id: string; caption: string; automation: string;
-  state: "queued" | "sent" | "tapped" | "clicked" | "failed" | "skipped"; reason: string | null; can_retry: boolean;
+  /** "test" only appears when you ask for test mode's catches, with only or include_test. */
+  state: "queued" | "sent" | "tapped" | "clicked" | "failed" | "skipped" | "test"; reason: string | null; can_retry: boolean;
   commented_at: string; sent_at: string | null; tapped_at: string | null; clicked_at: string | null;
 }
 export interface Change { value: number; previous: number; change: number | null }
@@ -60,9 +64,9 @@ export interface Analytics {
   instagram: Instagram;
 }
 type Slice = { key: string; value: number };
-/** Instagram's own numbers for the account. `available` is false, with a plain `reason`, when Instagram hasn't allowed GooseDM to read them. */
+/** Instagram's own numbers for the account. `available` is false, with a plain `reason`, when Instagram hasn't allowed GooseDM to read them, and for a Facebook Page (status "facebook"). */
 export interface Instagram {
-  status: "ok" | "waiting" | "not_granted" | "reconnect"; available: boolean; reason: string | null;
+  status: "ok" | "waiting" | "not_granted" | "reconnect" | "failed" | "facebook"; available: boolean; reason: string | null;
   refreshed_at: string | null; can_refresh_at: string | null; days_with_data: number;
   tiles: Record<"reach" | "views" | "accounts_engaged" | "total_interactions" | "profile_views" | "new_followers" | "followers", Change>;
   daily: { date: string; reach: number | null; views: number | null; accounts_engaged: number | null; total_interactions: number | null; profile_views: number | null; followers: number | null; new_followers: number | null }[];
@@ -86,16 +90,27 @@ export interface TestModeInput { test_mode: boolean }
 export type Tag = "hot_lead" | "got_link" | "archived";
 export interface Message { id: string; from: "them" | "you"; text: string; note: string | null; state: "sent" | "queued" | "failed"; reason: string | null; sent_at: string }
 export interface Conversation {
-  id: string; account_id: string; username: string; tag: Tag | null; unread: number; automations: string[];
+  id: string; account_id: string; person_id: string; username: string; tag: Tag | null; unread: number; automations: string[];
   last_message: Pick<Message, "from" | "text" | "note"> | null; last_message_at: string; can_reply: boolean; reply_until: string | null;
   /** Only when reading one conversation. */
   messages?: Message[];
+  /** Only when reading one conversation: what they commented and how far each automation got, and any email they gave. */
+  person?: Person;
 }
-export interface TagInput { tag: Tag | null }
-export interface ReplyInput { text: string }
+export interface Person {
+  runs: { id: string; automation_id: string; automation: string; automation_deleted: boolean; trigger: Trigger; caption: string; state: string; reason: string | null;
+    commented_at: string; sent_at: string | null; tapped_at: string | null; clicked_at: string | null; reminder_minutes: number | null }[];
+  emails: { email: string; collected_at: string }[];
+}
+export interface InboxCounts { all: number; unread: number; hot_lead: number; got_link: number; archived: number }
+export interface TagInput { tag?: Tag | null; read?: boolean }
+/** `id` is a UUID you make up: the same reply sent again with it is still one message. */
+export interface ReplyInput { text: string; id?: string }
 export interface Starter { question: string; automation_id: string }
 export interface StartersInput { starters: Starter[] }
 export interface List<T> { data: T[] }
+/** What goes after the ? of a GET, like { days: 7, tz: "Europe/London" }. */
+export type Query = Record<string, string | number | boolean | undefined>;
 
 export interface GooseDMOptions {
   /** An API key from goosedm.com/app/keys, starting gdm_. Defaults to the GOOSEDM_API_KEY environment variable. */
@@ -147,8 +162,9 @@ export class GooseDM {
   }
 
   /** Calls any route of the API. The named methods below are the easier way. */
-  async request<T>(method: string, path: string, body?: object, query?: Record<string, string>): Promise<T> {
-    if (query && Object.keys(query).length) path += "?" + new URLSearchParams(query);
+  async request<T>(method: string, path: string, body?: object, query?: Query): Promise<T> {
+    const asked = Object.entries(query ?? {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]);
+    if (asked.length) path += "?" + new URLSearchParams(asked);
     for (let attempt = 0; ; attempt++) {
       let res: Response;
       try {
@@ -174,28 +190,33 @@ export class GooseDM {
   }
 
   // <generated>
-  /** Your plan and usage. Your plan, what it allows, and how many first DMs went out this calendar month (UTC). */
-  getUsage(query?: Record<string, string>): Promise<Usage> {
+  /** Your plan and usage. Your plan, what it allows, how many first DMs went out this calendar month (UTC), the email you sign in with (null if you only sign in with Facebook), and whether email alerts are on. */
+  getUsage(query?: Query): Promise<Usage> {
     return this.request("GET", `/me`, undefined, query);
   }
 
-  /** List connected accounts. The Instagram accounts connected to GooseDM. Connect more at goosedm.com. */
-  listAccounts(query?: Record<string, string>): Promise<List<Account>> {
+  /** Turn email alerts on or off. Email alerts tell you when DMs stop going out: an account signed out or removed, DMs failing, or the month's DMs used up. They go to the email you sign in with. email_alerts is the only field this takes. */
+  setEmailAlerts(body: EmailAlertsInput): Promise<EmailAlerts> {
+    return this.request("PATCH", `/me`, body);
+  }
+
+  /** List connected accounts. The Instagram accounts and Facebook Pages connected to GooseDM; platform says which each one is. For a Page, username is the Page's name. Connect more at goosedm.com. */
+  listAccounts(query?: Query): Promise<List<Account>> {
     return this.request("GET", `/accounts`, undefined, query);
   }
 
-  /** Get an account. One connected account. Status is "reconnect" when Instagram has signed it out and nothing is sending. */
-  getAccount(accountId: string, query?: Record<string, string>): Promise<Account> {
+  /** Get an account. One connected account. Status is "reconnect" when Instagram or Facebook has signed it out and nothing is sending. */
+  getAccount(accountId: string, query?: Query): Promise<Account> {
     return this.request("GET", `/accounts/${part(accountId)}`, undefined, query);
   }
 
-  /** Turn test mode on or off. In test mode, comments are matched and recorded but nothing is sent to Instagram. Messages already waiting are held until it's turned off. test_mode is the only field this takes. */
+  /** Turn test mode on or off. In test mode, comments are matched and recorded but nothing is sent to anyone. Messages already waiting are held until it's turned off. test_mode is the only field this takes. */
   setTestMode(accountId: string, body: TestModeInput): Promise<Account> {
     return this.request("PATCH", `/accounts/${part(accountId)}`, body);
   }
 
   /** Who test mode would have messaged. The 50 newest comments caught in test mode, and which automation would have answered each. */
-  listTestRuns(accountId: string, query?: Record<string, string>): Promise<List<TestRun>> {
+  listTestRuns(accountId: string, query?: Query): Promise<List<TestRun>> {
     return this.request("GET", `/accounts/${part(accountId)}/test-runs`, undefined, query);
   }
 
@@ -204,18 +225,18 @@ export class GooseDM {
     return this.request("DELETE", `/accounts/${part(accountId)}`);
   }
 
-  /** List automations. An account's automations, newest first, with their numbers. */
-  listAutomations(accountId: string, query?: Record<string, string>): Promise<List<Automation>> {
+  /** List automations. An account's automations, newest first, with their numbers, and under days the comments (or DMs, for DM triggers) that started each one on each of the last 14 days, oldest first. Days are in UTC unless you add ?tz=Europe/London. */
+  listAutomations(accountId: string, query?: Query): Promise<List<Automation>> {
     return this.request("GET", `/accounts/${part(accountId)}/automations`, undefined, query);
   }
 
-  /** Create an automation. Starts replying to matching comments straight away, unless enabled is false. Comments made before it existed are never messaged. */
+  /** Create an automation. Starts replying to matching comments straight away, unless enabled is false. Comments made before it existed aren't messaged, except with rewind_automation. Text longer than a field allows is refused with 400, not cut. Its numbers (stats and days) only come with list_automations. */
   createAutomation(accountId: string, body: AutomationInput): Promise<Automation> {
     return this.request("POST", `/accounts/${part(accountId)}/automations`, body);
   }
 
   /** Get starter questions. The starter questions (Instagram calls them Ice Breakers) people see when they open a new chat with the account, and the automation each one starts. */
-  getStarterQuestions(accountId: string, query?: Record<string, string>): Promise<List<Starter>> {
+  getStarterQuestions(accountId: string, query?: Query): Promise<List<Starter>> {
     return this.request("GET", `/accounts/${part(accountId)}/starters`, undefined, query);
   }
 
@@ -224,48 +245,53 @@ export class GooseDM {
     return this.request("PUT", `/accounts/${part(accountId)}/starters`, body);
   }
 
-  /** List recent posts. The account's 25 newest Instagram posts, to pick a media_id for an automation. */
-  listRecentPosts(accountId: string, query?: Record<string, string>): Promise<List<Media>> {
+  /** List recent posts. The account's 25 newest posts, to pick a media_id for an automation. image is the post's picture (a video's cover), straight from Instagram or Facebook, which stops working after a few days; kind is post or reel. The list is empty when Instagram or Facebook doesn't answer, so an empty list doesn't prove there are no posts. */
+  listRecentPosts(accountId: string, query?: Query): Promise<List<Media>> {
     return this.request("GET", `/accounts/${part(accountId)}/media`, undefined, query);
   }
 
-  /** Stats for each post. Comments, DMs sent, button taps and link clicks for each post, newest first. Every plan. */
-  getPostStats(accountId: string, query?: Record<string, string>): Promise<List<Post>> {
+  /** Stats for each post. Comments, DMs sent, button taps and link clicks for each post, for the 30 posts with the newest comments, newest first. Every plan. */
+  getPostStats(accountId: string, query?: Query): Promise<List<Post>> {
     return this.request("GET", `/accounts/${part(accountId)}/posts`, undefined, query);
   }
 
   /** Numbers for each day. Comments, DMs sent, button taps and link clicks for each of the last 90 days, oldest first, across all the account's posts. Each step counts on the day it happened, in UTC unless you add ?tz=Europe/London. Every plan. */
-  getDailyStats(accountId: string, query?: Record<string, string>): Promise<List<Day>> {
+  getDailyStats(accountId: string, query?: Query): Promise<List<Day>> {
     return this.request("GET", `/accounts/${part(accountId)}/daily`, undefined, query);
   }
 
-  /** Analytics for an account. Comments matched, DMs sent, taps and link clicks for a range of days, each with the change on the range before; a daily and weekly series; the funnel from comment to click; when comments come in (day by hour, in your time zone) and your best windows, once there are 30 comments over 5 different days (best_windows is empty until then); a year of DMs sent with your streaks; posts and automations ranked; your keenest fans; badges; and plain-English notes on what's working. From GooseDM's own records, test mode left out. Under instagram, Instagram's own numbers for your account: reach, views, accounts engaged, interactions, profile visits and followers with the change on the range before, each day (UTC), each recent post and reel's reach, views, saves and shares, and your audience: followers online by hour, age, gender, top countries and cities (from 100 followers). These are fetched every 6 hours and kept, so they go back further than Instagram's own 30 days; instagram.available is false, with the reason, when Instagram hasn't allowed it. Posts are listed on every plan (posts.locked is true only if your plan doesn't include them). Add ?days=7 and ?tz=Europe/London. */
-  getAnalytics(accountId: string, query?: Record<string, string>): Promise<Analytics> {
+  /** Analytics for an account. Comments matched, DMs sent, taps and link clicks for a range of days, each with the change on the range before; a daily and weekly series; the funnel from comment to click; when comments come in (day by hour, in your time zone) and your best windows, once there are 30 comments over 5 different days (best_windows is empty until then); a year of DMs sent with your streaks; posts and automations ranked; your keenest fans; badges; and plain-English notes on what's working. From GooseDM's own records, test mode left out. Under instagram, Instagram's own numbers for your account: reach, views, accounts engaged, interactions, profile visits and followers with the change on the range before, each day (UTC), each recent post and reel's reach, views, saves and shares, and your audience: followers online by hour, age, gender, top countries and cities (from 100 followers). These are fetched every 6 hours and kept, so they go back further than Instagram's own 30 days; instagram.available is false, with the reason, when Instagram hasn't allowed it. A Facebook Page has no Instagram numbers: its instagram.status is "facebook" and its own comments, DMs, taps and clicks are all counted. Posts are listed on every plan (posts.locked is true only if your plan doesn't include them). Add ?days=7 and ?tz=Europe/London. */
+  getAnalytics(accountId: string, query?: Query): Promise<Analytics> {
     return this.request("GET", `/accounts/${part(accountId)}/analytics`, undefined, query);
   }
 
   /** Analytics for all your accounts. The same as get_analytics, for all your connected accounts together. */
-  getAllAnalytics(query?: Record<string, string>): Promise<Analytics> {
+  getAllAnalytics(query?: Query): Promise<Analytics> {
     return this.request("GET", `/analytics`, undefined, query);
   }
 
-  /** Refresh Instagram numbers. Fetches the account's Instagram numbers (reach, views, followers, posts and audience) now, instead of waiting for the next refresh, which happens every 6 hours. Once every 30 minutes at most: sooner answers 409 too_soon. status is ok, not_granted (Instagram hasn't allowed GooseDM to read insights: connect again and allow it), reconnect or failed, with the reason in plain words. Read the numbers with get_analytics. */
+  /** Refresh Instagram numbers. Fetches the account's Instagram numbers (reach, views, followers, posts and audience) now, instead of waiting for the next refresh, which happens every 6 hours. Once every 30 minutes at most: sooner answers 409 too_soon. Instagram only: a Facebook Page answers 400, because Pages have no such numbers in GooseDM. status is ok, not_granted (Instagram hasn't allowed GooseDM to read insights: connect again and allow it), reconnect or failed, with the reason in plain words. Read the numbers with get_analytics. */
   refreshInstagramInsights(accountId: string): Promise<InsightsRefresh> {
     return this.request("POST", `/accounts/${part(accountId)}/insights/refresh`);
   }
 
-  /** What happened to each comment. The 100 newest comments that matched an automation, and what happened to each: state is queued, sent, tapped, clicked, failed or skipped. Failed and skipped ones carry the reason in plain words. Add ?only=problems for just those, or ?limit=10 for fewer. To watch one automation, add ?automation=, ?since= and ?include_test=true. */
-  listActivity(accountId: string, query?: Record<string, string>): Promise<List<Activity>> {
+  /** What happened to each comment. The 100 newest comments that matched an automation, and what happened to each: state is queued, sent, tapped, clicked, failed or skipped (or test, for comments test mode caught, when asked for). Failed and skipped ones carry the reason in plain words. Add ?only=problems for just those (or sent, queued, test), ?q= to search, or ?limit=10 for fewer. For the next page, add ?before= with the last one's id. To watch one automation, add ?automation=, ?since= and ?include_test=true. */
+  listActivity(accountId: string, query?: Query): Promise<List<Activity>> {
     return this.request("GET", `/accounts/${part(accountId)}/activity`, undefined, query);
   }
 
   /** Sending this hour. How many first DMs and Inbox replies went out in the last hour, how many are waiting, and the hourly limit Instagram allows. Anything over the limit waits in the queue and goes out by itself as soon as Instagram allows: nobody is skipped. all_sent_by is roughly when the last waiting one will go (null when none wait, or while held is true: in test mode or when the account needs connecting again). too_late is how many of them would by then be past Instagram's 7 days and won't send. */
-  getQueue(accountId: string, query?: Record<string, string>): Promise<Queue> {
+  getQueue(accountId: string, query?: Query): Promise<Queue> {
     return this.request("GET", `/accounts/${part(accountId)}/queue`, undefined, query);
   }
 
+  /** How far setup has got. For a new account's checklist: how many automations it has, whether one has been tried in test mode, how many starter questions it has, and whether its first DM has gone (and when). */
+  getSetup(accountId: string, query?: Query): Promise<Setup> {
+    return this.request("GET", `/accounts/${part(accountId)}/setup`, undefined, query);
+  }
+
   /** Emails people sent you. Emails people replied with when an automation asked for one (ask_email), newest first, up to 1,000. Only you can see them. Disconnecting the account deletes them. */
-  listEmails(accountId: string, query?: Record<string, string>): Promise<List<Email>> {
+  listEmails(accountId: string, query?: Query): Promise<List<Email>> {
     return this.request("GET", `/accounts/${part(accountId)}/emails`, undefined, query);
   }
 
@@ -274,48 +300,53 @@ export class GooseDM {
     return this.request("DELETE", `/emails/${part(emailId)}`);
   }
 
-  /** Try a failed DM again. Queues a first DM that didn't send, using the id from list_activity. Only works while can_retry is true: within 6 days of the comment, because Instagram allows no later reply. */
+  /** Try a failed DM again. Queues a first DM that didn't send, using the id from list_activity. Only works while can_retry is true: within 6 days of the comment, or 23 hours of the DM that started it, because Instagram and Facebook allow no later reply, and only while its automation still exists. */
   retryDm(runId: string): Promise<void> {
     return this.request("POST", `/runs/${part(runId)}/retry`);
   }
 
   /** List DM conversations. The account's 100 newest DM conversations in the Inbox, with who, the last message, unread count, tag and the automations they came through. Archived ones are left out unless asked for. Add ?filter=unread, hot_lead, got_link or archived, and ?q= to search usernames and messages. */
-  listConversations(accountId: string, query?: Record<string, string>): Promise<List<Conversation>> {
+  listConversations(accountId: string, query?: Query): Promise<List<Conversation>> {
     return this.request("GET", `/accounts/${part(accountId)}/conversations`, undefined, query);
   }
 
-  /** Read a conversation. One conversation with its 200 newest messages, oldest first, under messages. Reading it marks it read. A message's note says what it was when it isn't text, such as "Sent a photo". */
-  getConversation(conversationId: string, query?: Record<string, string>): Promise<Conversation> {
+  /** How many chats each Inbox filter holds. Conversations in the Inbox (archived ones left out), unread ones, and those tagged hot_lead, got_link and archived. */
+  getInboxCounts(accountId: string, query?: Query): Promise<InboxCounts> {
+    return this.request("GET", `/accounts/${part(accountId)}/inbox-counts`, undefined, query);
+  }
+
+  /** Read a conversation. One conversation with its 200 newest messages, oldest first, under messages. Reading it marks it read. A message's note says what it was when it isn't text, such as "Sent a photo". Under person, a Person object: what they commented and how far each automation got with them over the last 90 days (test mode left out), and any email they gave. */
+  getConversation(conversationId: string, query?: Query): Promise<Conversation> {
     return this.request("GET", `/conversations/${part(conversationId)}`, undefined, query);
   }
 
-  /** Tag a conversation. Marks a conversation as a hot lead, as having got the link, or archived. tag is the only field this takes. */
+  /** Tag a conversation or mark it read. Marks a conversation as a hot lead, as having got the link, or archived, and or marks it read or unread. Send tag, read or both. */
   tagConversation(conversationId: string, body: TagInput): Promise<Conversation> {
     return this.request("PATCH", `/conversations/${part(conversationId)}`, body);
   }
 
-  /** Reply in a conversation. Queues a DM reply. Instagram only allows one within 24 hours of the person's last message (see can_reply and reply_until), and it's refused in test mode. Replies count towards the hourly limit, so a busy account may send it a little later. Returns the message with state queued. */
+  /** Reply in a conversation. Queues a DM reply. Instagram only allows one within 24 hours of the person's last message (see can_reply and reply_until), and it's refused in test mode. Replies count towards the hourly limit, so a busy account may send it a little later. Returns the message with state queued. Add id, a UUID you make up, and the same reply sent again with it (after a timeout, say) is still one message. */
   replyToConversation(conversationId: string, body: ReplyInput): Promise<Message> {
     return this.request("POST", `/conversations/${part(conversationId)}/replies`, body);
   }
 
-  /** Get an automation. One automation. */
-  getAutomation(automationId: string, query?: Record<string, string>): Promise<Automation> {
+  /** Get an automation. One automation. Its numbers (stats and days) only come with list_automations. */
+  getAutomation(automationId: string, query?: Query): Promise<Automation> {
     return this.request("GET", `/automations/${part(automationId)}`, undefined, query);
   }
 
-  /** Change an automation. Send only the fields to change. Set enabled to false to pause it. */
+  /** Change an automation. Send only the fields to change; the rest stay as they are. Set enabled to false to pause it. Its numbers (stats and days) only come with list_automations. */
   updateAutomation(automationId: string, body: AutomationChanges): Promise<Automation> {
     return this.request("PATCH", `/automations/${part(automationId)}`, body);
   }
 
-  /** Duplicate an automation. Makes a copy on the same account called "<name> (copy)", switched off, so it never answers comments by surprise. Change its post or words with update_automation, then set enabled to true. A copy of a next-post automation waits for your next post again. */
+  /** Duplicate an automation. Makes a copy on the same account called "<name> (copy)", switched off, so it never answers comments by surprise. Change its post or words with update_automation, then set enabled to true. A copy of a next-post automation waits for your next post again. Its numbers (stats and days) only come with list_automations. */
   duplicateAutomation(automationId: string): Promise<Automation> {
     return this.request("POST", `/automations/${part(automationId)}/duplicate`);
   }
 
   /** Who already commented. For a comment automation on one post: how many people commented a matching word on that post in the last 6 days and haven't had a DM from it, so could be messaged now with rewind_automation. Sends nothing. Instagram and Facebook allow a reply up to 7 days after a comment, and a day is left for the queue. Reads up to the post's 200 newest comments (capped is true when there were more). available is false, with the reason, for other automations or one that's off. */
-  previewRewind(automationId: string, query?: Record<string, string>): Promise<Rewind> {
+  previewRewind(automationId: string, query?: Query): Promise<Rewind> {
     return this.request("GET", `/automations/${part(automationId)}/rewind`, undefined, query);
   }
 
@@ -330,7 +361,7 @@ export class GooseDM {
   }
 
   /** Your referral link and its numbers. Your own link to share GooseDM, and how it's doing: browsers that opened it, sign-ups through it, how many of them pay, and each of the last 30 days (UTC). Counts and dates only, never who signed up. Nobody pays yet, so paying is 0, and rewards are to be confirmed. */
-  getReferral(query?: Record<string, string>): Promise<Referral> {
+  getReferral(query?: Query): Promise<Referral> {
     return this.request("GET", `/referral`, undefined, query);
   }
 

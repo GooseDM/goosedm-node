@@ -1,7 +1,7 @@
 {
   "name": "goosedm",
-  "version": "1.1.0",
-  "description": "The official GooseDM SDK: run Instagram comment-to-DM automations from JavaScript and TypeScript.",
+  "version": "1.1.1",
+  "description": "The official GooseDM SDK: run comment-to-DM automations for Instagram and Facebook Pages from JavaScript and TypeScript.",
   "keywords": [
     "goosedm",
     "instagram",
